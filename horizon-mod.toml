@@ -1,6 +1,6 @@
 id = "clear_swing"
 name = "Clear Swing"
-version = "0.1.0"
+version = "0.1.2"
 description = "Grass and flowers do not get in the way: with something in hand the crosshair goes through them, to hit mobs and use the ground behind. With an empty hand or shears they behave as usual."
 authors = []
 # A wasm mod: Rust in src/, built to mod.wasm by `cargo horizon-mod build --wasm` against the SDK build Cargo.toml pins, beside data/ and assets/.

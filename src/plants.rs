@@ -19,10 +19,28 @@ pub fn aims_at_plants(item: Option<&str>) -> bool {
     item.is_none_or(|item| item == SHEARS)
 }
 
-/// The lookalike of a plant's state, both as `/setblock` writes them; `None` for any other block.
-pub fn lookalike(state: &str) -> Option<String> {
+/// The plants the game also sinks into the ground, by up to 0.2 blocks. It goes by their vanilla
+/// names, so their lookalikes have a `sunk` state of their own, with a lowered model for each step.
+pub const SINKING: [&str; 4] = ["short_grass", "fern", "short_dry_grass", "tall_dry_grass"];
+
+/// How many of the 15 steps the game sinks the plants of column (x, z) (`BlockState.getOffset`).
+pub fn sunk(x: i32, z: i32) -> i64 {
+    let mixed = i64::from(x.wrapping_mul(3_129_871)) ^ i64::from(z).wrapping_mul(116_129_781);
+    let seed = mixed
+        .wrapping_mul(mixed)
+        .wrapping_mul(42_317_861)
+        .wrapping_add(mixed.wrapping_mul(11))
+        >> 16;
+    15 - ((seed >> 4) & 15)
+}
+
+/// The lookalike of a plant's state at `pos`, both as `/setblock` writes them; `None` for any other block.
+pub fn lookalike(state: &str, pos: [i32; 3]) -> Option<String> {
     let rest = state.strip_prefix("minecraft:")?;
     let path = rest.split('[').next()?;
+    if SINKING.contains(&path) {
+        return Some(format!("clear_swing:{path}[sunk={}]", sunk(pos[0], pos[2])));
+    }
     PLANTS.contains(&path).then(|| format!("clear_swing:{rest}"))
 }
 
@@ -62,13 +80,26 @@ mod tests {
 
     #[test]
     fn a_lookalike_keeps_the_state() {
-        assert_eq!(lookalike("minecraft:short_grass").as_deref(), Some("clear_swing:short_grass"));
+        let at = |state| lookalike(state, [0, 64, 0]);
+        // Column (0, 0) has seed 0: sunk all the way.
+        assert_eq!(at("minecraft:short_grass").as_deref(), Some("clear_swing:short_grass[sunk=15]"));
         assert_eq!(
-            lookalike("minecraft:tall_grass[half=upper]").as_deref(),
+            at("minecraft:tall_grass[half=upper]").as_deref(),
             Some("clear_swing:tall_grass[half=upper]")
         );
-        assert_eq!(lookalike("minecraft:grass_block[snowy=false]"), None);
-        assert_eq!(lookalike("other:short_grass"), None);
+        assert_eq!(at("minecraft:grass_block[snowy=false]"), None);
+        assert_eq!(at("other:short_grass"), None);
+    }
+
+    #[test]
+    fn columns_sink_by_every_step() {
+        let mut seen = [false; 16];
+        for x in -20..20 {
+            for z in -20..20 {
+                seen[sunk(x, z) as usize] = true;
+            }
+        }
+        assert_eq!(seen, [true; 16]);
     }
 
     #[test]

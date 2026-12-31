@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
 use mod_api::{
-    Block, BlockShapes, BlocksEvent, ClientHost, ClientTickPreEvent, Flow, Hooks, HostSide,
+    Block, BlockShapes, BlockStateProperty, BlocksEvent, ClientHost, ClientTickPreEvent, Flow, Hooks, HostSide,
     Identifier, RegisterBlockTintSourcesEvent, RegistrationContext, RightClickBlockEvent,
     ServerHost, ShapeEntityKind, VanillaBlockShapes, VanillaBlockShapesEvent, VanillaShape,
     VanillaTint,
@@ -43,7 +43,14 @@ impl Hooks for Mod {
 
     fn blocks(&self, _: &RegistrationContext, event: &mut BlocksEvent<'_>) {
         event.blocks.extend(plants::PLANTS.map(|path| {
-            Block::new(format!("clear_swing:{path}"), format!("minecraft:{path}")).with_item(false)
+            let mut block =
+                Block::new(format!("clear_swing:{path}"), format!("minecraft:{path}")).with_item(false);
+            if plants::SINKING.contains(&path) {
+                let values = (0..16).map(|step| step.to_string()).collect();
+                block.state_properties.insert("sunk".into(), BlockStateProperty::Enum { values });
+                block.default_state.insert("sunk".into(), "0".into());
+            }
+            block
         }));
     }
 
@@ -107,7 +114,7 @@ fn plants_on_the_look(host: &dyn ClientHost) -> Option<Vec<([i32; 3], mod_api::B
         let Some(name) = level.block_state(host, pos).and_then(|state| host.block_state_string(state)) else {
             continue;
         };
-        if let Some(state) = plants::lookalike(&name).and_then(|name| host.block_state_id(&name)) {
+        if let Some(state) = plants::lookalike(&name, pos).and_then(|name| host.block_state_id(&name)) {
             found.push((pos, state));
         }
     }
@@ -117,11 +124,12 @@ fn plants_on_the_look(host: &dyn ClientHost) -> Option<Vec<([i32; 3], mod_api::B
 fn remove_plant(host: &mut dyn ServerHost, event: &RightClickBlockEvent<'_>) -> Option<()> {
     let click = event.click;
     let item = click.stack?.item();
-    let level = host.player(click.player)?.level(host)?;
+    let player = host.player(click.player)?;
+    let level = player.level(host)?;
     let ground = level.block(host, click.pos)?;
     let destination = [0, 1, 2].map(|i| click.pos[i].saturating_add(click.hit.face[i]));
     let plant = level.block(host, destination)?;
-    plants::lookalike(&plant.id(host))?;
+    plants::lookalike(&plant.id(host), destination)?;
     let is = |tag: &str| {
         let id = Identifier::parse(tag).ok()?;
         let tags = host.tags();
@@ -137,6 +145,10 @@ fn remove_plant(host: &mut dyn ServerHost, event: &RightClickBlockEvent<'_>) -> 
     };
     if remove {
         let _ = level.destroy_block(host, destination, true, None, false);
+        // The player's own game saw the plant in the way, so it did not swing the hand.
+        if let Some(living) = host.living(player.entity()) {
+            living.swing(host, click.hand, true);
+        }
     }
     Some(())
 }
